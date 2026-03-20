@@ -1,124 +1,162 @@
-let offsetX = 0;
-let offsetY = 0;
-let isMouseDown = false;
-
-let rotationSpeed = 0.01;
-let timeHeld = 0;
-
-let angleX = 0;
-let angleY = 0;
-let angleW = 0;
-
-let currentColor;
+let spheres = []; // Array to store multiple sphere objects
+let numSpheres = 20; // Number of spheres
+let dragging = false; // Whether a sphere is being dragged
+let selectedSphere = null; // Currently selected sphere
+let offsetX, offsetY, offsetZ; // Offsets for dragging
 
 function setup() {
-  createCanvas(windowWidth, windowHeight, WEBGL);
-  strokeWeight(1.5);
-  noFill();
-  currentColor = color(255);
+  createCanvas(600, 400, WEBGL); // 3D canvas
+  // Create random spheres with random sizes and initial positions
+  for (let i = 0; i < numSpheres; i++) {
+    let sphereObj = {
+      x: random(-200, 200),
+      y: random(-200, 200),
+      z: random(-200, 200),
+      size: random(20, 40),
+      speedX: random(-1, 1),
+      speedY: random(-1, 1),
+      speedZ: random(-1, 1),
+      isBroken: false,  // Flag to track if the sphere has been broken
+      rings: createRings(), // Generate 5 rings around the sphere
+      ringRotation: true,  // Whether the rings are rotating
+    };
+    spheres.push(sphereObj);
+  }
 }
 
 function draw() {
   background(0);
+  
+  // Rotate the entire scene to give a 3D effect
+  rotateX(frameCount * 0.01);
+  rotateY(frameCount * 0.01);
 
-  // Mouse interaction
-  if (mouseIsPressed) {
-    if (!isMouseDown) {
-      isMouseDown = true;
-      offsetX = mouseX - width / 2;
-      offsetY = mouseY - height / 2;
-      timeHeld = 0;
-    } else {
-      timeHeld++;
-      rotationSpeed = map(timeHeld, 0, 300, 0.01, 0.15, true);
+  // Update and display each sphere with its rings
+  for (let i = 0; i < spheres.length; i++) {
+    let s = spheres[i];
+    
+    // Handle dragging the sphere with the cursor
+    if (dragging && s === selectedSphere) {
+      let mouse3D = screenTo3D(mouseX, mouseY);
+      s.x = mouse3D.x - offsetX;
+      s.y = mouse3D.y - offsetY;
+      s.z = mouse3D.z - offsetZ;
     }
-  } else {
-    isMouseDown = false;
-    rotationSpeed = lerp(rotationSpeed, 0.01, 0.05);
-  }
 
-  // Move with mouse
-  let xPos = mouseX - offsetX;
-  let yPos = mouseY - offsetY;
-  translate(xPos - width / 2, yPos - height / 2, 0);
+    // Draw the sphere (no color)
+    push();
+    translate(s.x, s.y, s.z);
+    noFill(); // No color for the sphere
+    stroke(255); // White stroke for the sphere
+    sphere(s.size); // Draw the sphere
+    pop();
 
-  // Rotation
-  angleX += rotationSpeed * 0.7;
-  angleY += rotationSpeed;
-  angleW += rotationSpeed * 0.5;
-
-  rotateX(angleX);
-  rotateY(angleY);
-
-  // Color shifting
-  if (frameCount % max(2, int(25 - rotationSpeed * 120)) === 0) {
-    currentColor = color(random(255), random(255), random(255));
-  }
-  stroke(currentColor);
-
-  // Main tesseract
-  drawTesseract(140);
-
-  // Surrounding mini tesseracts
-  let d = 220;
-  let miniSize = 50;
-
-  push(); translate(d, 0, 0); drawTesseract(miniSize); pop();
-  push(); translate(-d, 0, 0); drawTesseract(miniSize); pop();
-  push(); translate(0, d, 0); drawTesseract(miniSize); pop();
-  push(); translate(0, -d, 0); drawTesseract(miniSize); pop();
-  push(); translate(0, 0, d); drawTesseract(miniSize); pop();
-  push(); translate(0, 0, -d); drawTesseract(miniSize); pop();
-}
-
-// -------- TESSERACT --------
-function drawTesseract(size) {
-  let points4D = [];
-
-  for (let x = -1; x <= 1; x += 2) {
-    for (let y = -1; y <= 1; y += 2) {
-      for (let z = -1; z <= 1; z += 2) {
-        for (let w = -1; w <= 1; w += 2) {
-          points4D.push([x, y, z, w]);
-        }
-      }
+    // Draw rings around the sphere if not broken
+    if (!s.isBroken) {
+      drawRings(s);
     }
-  }
-
-  let projected = [];
-
-  for (let p of points4D) {
-    let [x, y, z, w] = p;
-
-    // 4D rotation (X-W plane)
-    let xw = x * cos(angleW) - w * sin(angleW);
-    let ww = x * sin(angleW) + w * cos(angleW);
-
-    let distance = 3;
-    let wFactor = 1 / (distance - ww);
-
-    let px = xw * wFactor * size;
-    let py = y * wFactor * size;
-    let pz = z * wFactor * size;
-
-    projected.push([px, py, pz]);
-  }
-
-  for (let i = 0; i < projected.length; i++) {
-    for (let j = i + 1; j < projected.length; j++) {
-      if (isConnected(points4D[i], points4D[j])) {
-        let a = projected[i];
-        let b = projected[j];
-        line(a[0], a[1], a[2], b[0], b[1], b[2]);
+    
+    // Right-click to break the sphere into 3 smaller spheres
+    if (mouseIsPressed && mouseButton === RIGHT) {
+      let distToMouse = dist(mouseX, mouseY, s.x + width / 2, s.y + height / 2);
+      if (distToMouse < s.size / 2) {
+        breakSphere(s); // Break the sphere if right-clicked
       }
     }
   }
 }
 
-function isConnected(a, b) {
-  let diff = 0;
-  for (let i = 0; i < 4; i++) {
-    if (a[i] !== b[i]) diff++;
+// Create 5 rings around a sphere
+function createRings() {
+  let rings = [];
+  for (let j = 0; j < 5; j++) {
+    let ring = {
+      radius: random(40, 80), // Random radius for rings
+      thickness: random(2, 6), // Random thickness for rings
+      rotationSpeed: random(0.01, 0.05)
+    };
+    rings.push(ring);
   }
-  return diff === 1;
+  return rings;
+}
+
+// Draw the rings around a sphere
+function drawRings(sphere) {
+  for (let j = 0; j < sphere.rings.length; j++) {
+    let ring = sphere.rings[j];
+    push();
+    translate(sphere.x, sphere.y, sphere.z);
+    
+    // Only rotate if the sphere is not broken
+    if (sphere.ringRotation) {
+      rotateX(frameCount * ring.rotationSpeed + j * 0.1);
+      rotateY(frameCount * ring.rotationSpeed + j * 0.1);
+    }
+    noFill();
+    stroke(255);
+    torus(ring.radius, ring.thickness); // Draw the ring
+    pop();
+  }
+}
+
+// Break the selected sphere into 3 smaller pieces
+function breakSphere(sphere) {
+  if (sphere.isBroken) return; // If already broken, do nothing
+  
+  sphere.isBroken = true;
+  sphere.ringRotation = false; // Stop ring rotation for broken sphere
+  
+  let numFragments = 10; // Create 3 smaller spheres
+  for (let i = 0; i < numFragments; i++) {
+    let fragment = {
+      x: sphere.x + random(-20, 20),
+      y: sphere.y + random(-20, 20),
+      z: sphere.z + random(-20, 20),
+      size: random(5, 10),
+      speedX: random(-1, 1),
+      speedY: random(-1, 1),
+      speedZ: random(-1, 1),
+      isBroken: false,  // Fragments are initially not broken
+      rings: [],  // Fragments do not have rings
+      ringRotation: false // No rings for fragments
+    };
+    spheres.push(fragment); // Add new fragment to the array
+  }
+}
+
+// Convert 2D mouse coordinates to 3D world coordinates
+function screenTo3D(mx, my) {
+  let mxNorm = map(mx, 0, width, -1, 1);
+  let myNorm = map(my, 0, height, 1, -1);
+  
+  // Use perspective transformation to get the 3D coordinates from 2D screen coordinates
+  let z = 0; // The z-axis distance of the sphere
+  let x = mxNorm * 300; // Scaling factor (can be adjusted for range)
+  let y = myNorm * 300; // Scaling factor (can be adjusted for range)
+  
+  return { x, y, z };
+}
+
+// Detect mouse press for dragging
+function mousePressed() {
+  // Check if the mouse is over any sphere
+  for (let i = 0; i < spheres.length; i++) {
+    let s = spheres[i];
+    let distToMouse = dist(mouseX, mouseY, s.x + width / 2, s.y + height / 2);
+    if (distToMouse < s.size / 2) {
+      dragging = true;
+      selectedSphere = s;
+      let mouse3D = screenTo3D(mouseX, mouseY);
+      offsetX = mouse3D.x - s.x;
+      offsetY = mouse3D.y - s.y;
+      offsetZ = s.z;
+      break;
+    }
+  }
+}
+
+// Stop dragging when mouse is released
+function mouseReleased() {
+  dragging = false;
+  selectedSphere = null;
 }
